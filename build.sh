@@ -36,7 +36,8 @@ xbps-install -Syu > /dev/null
 xbps-install -y \
     base-devel cmake ninja python3 bison flex \
     zlib-devel libzstd-devel libffi-devel libedit-devel libxml2-devel \
-    ncurses-devel expat-devel curl findutils gzip patch tar xz zstd > /dev/null
+    ncurses-devel expat-devel curl findutils gzip patch tar xz zstd \
+    lld mold > /dev/null
 
 toml() {
     python3 -c '
@@ -76,7 +77,7 @@ cmake -S "$work/llvm/llvm" -B "$work/build" -G Ninja \
     -DLLVM_ENABLE_PROJECTS="" \
     -DLLVM_TARGETS_TO_BUILD="$targets" \
     -DLLVM_BUILD_LLVM_DYLIB=ON \
-    -DLLVM_BUILD_TOOLS=OFF \
+    -DLLVM_LINK_LLVM_DYLIB=ON \
     -DLLVM_INCLUDE_TESTS=OFF \
     -DLLVM_INCLUDE_EXAMPLES=OFF \
     -DLLVM_INCLUDE_BENCHMARKS=OFF \
@@ -89,16 +90,24 @@ cmake -S "$work/llvm/llvm" -B "$work/build" -G Ninja \
     -DLLVM_ENABLE_ZSTD=OFF \
     -DLLVM_ENABLE_ASSERTIONS=OFF \
     -DLLVM_ENABLE_RTTI=ON \
-    -DLLVM_ENABLE_BACKTRACES=OFF
+    -DLLVM_ENABLE_BACKTRACES=OFF \
+    -DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=mold \
+    -DCMAKE_SHARED_LINKER_FLAGS=-fuse-ld=mold
 cmake --build "$work/build" -j "$jobs"
-DESTDIR="$work/stage" cmake --install "$work/build" --quiet
+DESTDIR="$work/stage" cmake --install "$work/build"
 
 # Assemble the tree the tarball carries: the install prefix's contents
 # at the root, with llvm-config replaced by a relocating wrapper.
 tree=$work/tree
 mkdir -p "$tree/bin" "$tree/libexec"
 cp -a "$work/stage/__onelf_llvm__/." "$tree/"
+# The dylib build still emits every component's static archive; the
+# tarball carries only the shared library.
+find "$tree/lib" -name '*.a' -delete
 mv "$tree/bin/llvm-config" "$tree/libexec/llvm-config.bin"
+# llvm-config is the only tool a consumer runs; the rest are build-time
+# utilities the tarball does not carry.
+find "$tree/bin" -mindepth 1 -delete
 cat > "$tree/bin/llvm-config" <<'EOF'
 #!/bin/sh
 # llvm-config configured with the sentinel prefix /__onelf_llvm__.
@@ -129,7 +138,6 @@ close() {
     while :; do
         added=0
         find "$1/lib" -name '*.so*' -type f > "$work/objects"
-        find "$1/libexec" -type f -perm -u+x >> "$work/objects" 2>/dev/null || true
         while read -r object; do
             "$loader" --library-path "$1/lib:/usr/lib" --list "$object" > "$work/list"
             awk '$2 == "=>" && $3 ~ /^\// { print $1, $3 }' "$work/list" > "$work/needs"
