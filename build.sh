@@ -72,7 +72,7 @@ mkdir -p "$work/llvm"
 tar -xJf "$llvm_source" -C "$work/llvm" --strip-components=1
 
 cmake -S "$work/llvm/llvm" -B "$work/build" -G Ninja \
-    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_BUILD_TYPE=MinSizeRel \
     -DCMAKE_INSTALL_PREFIX=/__onelf_llvm__ \
     -DLLVM_ENABLE_PROJECTS="" \
     -DLLVM_TARGETS_TO_BUILD="$targets" \
